@@ -11190,6 +11190,97 @@ def test_sunshine_coast_reads_widget_anchor_and_includes_today():
 
 
 @pytest.mark.parametrize(
+    "instructions,number,expected",
+    [
+        ("All even numbers", 12, True),
+        ("All even numbers", 13, False),
+        ("Only Odd from #1 to #41", 15, True),
+        ("Only Odd from #1 to #41", 16, False),
+        ("Only Odd from #1 to #41", 43, False),
+        ("Only odd # 1 to # 41", 15, True),
+        ("All even and odd from #65 to #221", 66, True),
+        ("All even and odd from #65 to #221", 15, False),
+        ("Number 349 only", 349, True),
+        ("Number 349 only", 351, False),
+        ("Except number 349", 349, False),
+        ("Except number 349", 351, True),
+        ("North of 167 Kiamba Rd is Monday", 100, None),
+        ("Nelson St North", 10, None),
+        ("", 10, None),
+    ],
+)
+def test_sunshine_coast_reads_house_number_instructions(instructions, number, expected):
+    from waste_collection_schedule.service.SunshineCoast import covers_house_number
+
+    assert covers_house_number(instructions, number) is expected
+
+
+@pytest.mark.parametrize(
+    "street_name,house_number,expected_day",
+    [
+        ("Balmoral Rd", "349", "Wednesday-2"),
+        ("Balmoral Rd", "12", "Wednesday-1"),
+        ("349 Balmoral Rd, Montville", None, "Wednesday-2"),
+        ("2/12 Balmoral Rd", None, "Wednesday-1"),
+        ("Balmoral Rd", "12A", "Wednesday-1"),
+    ],
+)
+def test_sunshine_coast_picks_the_part_of_a_split_street(
+    street_name, house_number, expected_day
+):
+    from waste_collection_schedule.service.SunshineCoast import (
+        house_number_from_street,
+        house_number_of,
+        select_by_house_number,
+    )
+
+    records = [
+        {"day": "Wednesday", "week": "2", "instructions": "Number 349 only"},
+        {"day": "Wednesday", "week": "1", "instructions": "Except number 349"},
+    ]
+    number = house_number_of(house_number)
+    if number is None:
+        number = house_number_from_street(street_name)
+    (record,) = select_by_house_number(records, number)
+    assert f"{record['day']}-{record['week']}" == expected_day
+
+
+def test_sunshine_coast_split_street_without_house_number_asks_for_one():
+    from waste_collection_schedule.exceptions import SourceArgAmbiguousWithSuggestions
+    from waste_collection_schedule.service.SunshineCoast import CalendarParser
+    from waste_collection_schedule.source.sunshinecoast_qld_gov_au import Source
+
+    response = MagicMock()
+    response.json.return_value = [
+        {
+            "street": "Kiamba Rd",
+            "locality": "Kiamba",
+            "day": "Monday",
+            "week": "1",
+            "instructions": "North of 167 Kiamba Rd is Monday",
+        },
+        {
+            "street": "Kiamba Rd",
+            "locality": "Kiamba",
+            "day": "Wednesday",
+            "week": "1",
+            "instructions": "South of 167 Kiamba Rd is Wednesday",
+        },
+    ]
+    widget = SimpleNamespace(
+        text='const O=y("2021-12-11"),x=s=>y(s).startOf("week").diff(O,"week")%2===0?"1":"2";'
+    )
+    source = Source(street_name="Kiamba Rd", house_number="100")
+    with pytest.raises(SourceArgAmbiguousWithSuggestions) as error:
+        CalendarParser()((widget, response), source)
+    assert error.value.argument == "house_number"
+    assert error.value.suggestions == [
+        "North of 167 Kiamba Rd is Monday",
+        "South of 167 Kiamba Rd is Wednesday",
+    ]
+
+
+@pytest.mark.parametrize(
     "number,expected", [(None, "TUESDAY"), (200, "TUESDAY"), (500, "TUESDAY")]
 )
 def test_stamford_all_range_applies_with_or_without_house_number(number, expected):

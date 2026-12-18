@@ -32,6 +32,15 @@ STREET_TYPE_ABBREVIATIONS = {
 }
 
 _HOUSE_NUMBER = re.compile("^\\d+[a-z]?(?:\\s*[-/]\\s*\\d+[a-z]?)?\\s+", re.IGNORECASE)
+_SINGLE_HOUSE_NUMBER = re.compile(
+    "^(?:\\d+[a-z]?\\s*/\\s*)?(\\d+)[a-z]?\\s+", re.IGNORECASE
+)
+_PARITY_RULE = re.compile(
+    r"(?:all |only )?(even|odd|even and odd|odd and even)(?: numbers?)?"
+    r"(?: (?:from )?(\d+) to (\d+))?"
+)
+_ONLY_RULE = re.compile(r"(?:number|no\.?) (\d+) only")
+_EXCEPT_RULE = re.compile(r"except (?:number|no\.?) (\d+)")
 
 
 def split_locality(street_name: str) -> tuple[str, str | None]:
@@ -65,6 +74,49 @@ def query_candidates(street_name: str) -> list[str]:
         if candidate and candidate.casefold() not in {o.casefold() for o in ordered}:
             ordered.append(candidate)
     return ordered
+
+
+def house_number_of(value) -> int | None:
+    """Return the street number of a house number such as "12", "12A" or "3/12"."""
+    match = re.match(r"\s*(?:\d+[a-z]?\s*/\s*)?(\d+)", str(value or ""), re.I)
+    return int(match[1]) if match else None
+
+
+def house_number_from_street(street_name: str) -> int | None:
+    """Return a single house number copied in front of the street, if any."""
+    match = _SINGLE_HOUSE_NUMBER.match(split_locality(street_name)[0])
+    return int(match[1]) if match else None
+
+
+def covers_house_number(instructions: str, number: int) -> bool | None:
+    """Say whether a record's instructions cover a house number.
+
+    The council splits some streets by house number and describes each part in
+    free text: "All even numbers", "Only Odd from #1 to #41", "All even and odd
+    from #65 to #221", "Number 349 only", "Except number 349". Returns None for
+    anything else, such as "North of 167 Kiamba Rd is Monday".
+    """
+    text = " ".join(instructions.casefold().replace("#", " ").split())
+    if match := _ONLY_RULE.fullmatch(text):
+        return number == int(match[1])
+    if match := _EXCEPT_RULE.fullmatch(text):
+        return number != int(match[1])
+    match = _PARITY_RULE.fullmatch(text)
+    if not match:
+        return None
+    if match[1] in ("even", "odd") and number % 2 != (match[1] == "odd"):
+        return False
+    return not match[2] or int(match[2]) <= number <= int(match[3])
+
+
+def select_by_house_number(matches: list[dict], number: int | None) -> list[dict]:
+    """Keep the one record whose instructions cover the house number, if any."""
+    if number is None:
+        return matches
+    covered = [
+        r for r in matches if covers_house_number(r.get("instructions") or "", number)
+    ]
+    return covered if len(covered) == 1 else matches
 
 
 class CalendarRetriever:
@@ -149,6 +201,20 @@ class CalendarParser(Parser[list[Schedule]]):
                     "locality", locality, sorted({r["locality"] for r in matches})
                 )
             matches = selected
+        if len(matches) > 1:
+            number = house_number_of(source.params.get("house_number"))
+            if number is None:
+                number = house_number_from_street(source.params["street_name"])
+            matches = select_by_house_number(matches, number)
+        if (
+            len(matches) > 1
+            and len({(r["street"], r["locality"]) for r in matches}) == 1
+        ):
+            raise SourceArgAmbiguousWithSuggestions(
+                "house_number",
+                source.params.get("house_number"),
+                sorted(r.get("instructions") or "" for r in matches),
+            )
         if len(matches) > 1:
             raise SourceArgAmbiguousWithSuggestions(
                 "street_name",

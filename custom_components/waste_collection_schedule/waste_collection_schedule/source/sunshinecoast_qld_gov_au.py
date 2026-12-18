@@ -3,7 +3,7 @@ from typing import ClassVar, final
 from waste_collection_schedule import preprocessors
 from waste_collection_schedule import waste_types as wt
 from waste_collection_schedule.base_source import BaseSource
-from waste_collection_schedule.config_params import street, text_field
+from waste_collection_schedule.config_params import house_number, street, text_field
 from waste_collection_schedule.service.SunshineCoast import (
     CalendarParser,
     CalendarRetriever,
@@ -23,16 +23,29 @@ class Source(BaseSource):
         "House number and suburb": {"street_name": "12 Hospital Rd, Nambour"},
         "Street type spelled out": {"street_name": "hospital road"},
         "Street in several suburbs": {"street_name": "Main St", "locality": "Eumundi"},
+        "Street split by house number": {
+            "street_name": "The Avenue",
+            "locality": "Peregian Springs",
+            "house_number": "15",
+        },
     }
     ERROR_TEST_CASES: ClassVar[dict] = {
         "Unknown street": {"street_name": "zzzznotreal"},
         "Ambiguous suburb": {"street_name": "Main St"},
         "Unknown locality": {"street_name": "hospital rd", "locality": "zzzznotreal"},
+        "Street split, no house number": {
+            "street_name": "Balmoral Rd",
+            "locality": "Montville",
+        },
     }
-    PARAMS = (street("street_name"), text_field("locality", "Suburb", optional=True))
+    PARAMS = (
+        street("street_name"),
+        text_field("locality", "Suburb", optional=True),
+        house_number(optional=True),
+    )
     WASTE_TYPES: ClassVar[list] = [wt.GENERAL_WASTE, wt.RECYCLABLES, wt.GARDEN_WASTE]
     HOWTO: ClassVar[dict] = {
-        "en": "Enter the street name as shown by the council's bin checker. House numbers, a comma-separated suburb and spelled-out street types are accepted. Use locality when a street occurs in several suburbs. The current published widget supplies the week-cycle anchor; the API supplies your street's weekday and week. Collections happening today are included. Since the v3 pipeline migration, waste types use canonical, localised names; update filters, automations and customisations using the old labels."
+        "en": "Enter the street name as shown by the council's bin checker. House numbers, a comma-separated suburb and spelled-out street types are accepted. Use locality when a street occurs in several suburbs. Some streets are split by house number (for example even numbers on one day, odd numbers on another); enter house_number for those, or put it in front of the street name. The current published widget supplies the week-cycle anchor; the API supplies your street's weekday and week. Collections happening today are included. Since the v3 pipeline migration, waste types use canonical, localised names; update filters, automations and customisations using the old labels."
     }
     retrieve = CalendarRetriever(
         "https://www.sunshinecoast.qld.gov.au/living-and-community/waste-and-recycling/bin-collection-days",
